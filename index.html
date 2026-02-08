@@ -1,672 +1,748 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Play, Settings, RotateCcw, Home, Trophy, AlertCircle, User, Users, Sparkles, ScrollText, Loader2, Maximize, Minimize } from 'lucide-react';
-import { GoogleGenerativeAI } from "@google/generative-ai";
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Matematik Dragkampen</title>
+    
+    <!-- Tailwind CSS för design -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- React och ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    
+    <!-- Babel för att tolka JSX i webbläsaren -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 
-// --- API Inställningar ---
-const apiKey = ""; // API-nyckeln injiceras automatiskt i miljön
-const genAI = new GoogleGenerativeAI(apiKey);
-const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-preview-09-2025" });
+    <!-- Google Generative AI SDK (importeras som modul nedan) -->
+    
+    <style>
+        /* Anpassad animation för repet */
+        @keyframes bounce-slow {
+            0%, 100% { transform: translateY(-5%); }
+            50% { transform: translateY(5%); }
+        }
+        .animate-bounce-slow {
+            animation: bounce-slow 2s infinite;
+        }
+        body {
+            touch-action: manipulation; /* Förhindrar zoom vid dubbelklick på touchskärmar */
+        }
+    </style>
+</head>
+<body class="bg-slate-50">
 
-// --- Komponenter för grafiken (Gubbarna och repet) ---
+    <div id="root"></div>
 
-const Stickman = ({ color, isPulling, direction }) => {
-  return (
-    <svg viewBox="0 0 100 100" className={`w-14 h-16 md:w-20 md:h-24 xl:w-28 xl:h-36 transform transition-transform ${isPulling ? 'scale-105' : 'scale-100'}`}>
-      <circle cx="50" cy="20" r="15" fill={color} stroke="black" strokeWidth="2" />
-      <line x1="50" y1="35" x2="50" y2="70" stroke="black" strokeWidth="4" />
-      <line x1="50" y1="70" x2="20" y2="95" stroke="black" strokeWidth="4" />
-      <line x1="50" y1="70" x2="80" y2="95" stroke="black" strokeWidth="4" />
-      <path 
-        d={direction === 'left' ? "M50 45 L80 50" : "M50 45 L20 50"} 
-        stroke="black" 
-        strokeWidth="4" 
-      />
-    </svg>
-  );
-};
+    <!-- Huvudskriptet -->
+    <script type="text/babel" data-type="module">
+        import { GoogleGenerativeAI } from "https://esm.run/@google/generative-ai";
 
-const Rope = ({ position, teamNames }) => {
-  // 0 = Vänster (Blå) Vinner, 100 = Höger (Röd) Vinner
-  const offset = (position - 50) * 3; 
+        const { useState, useEffect, useCallback, useRef } = React;
 
-  return (
-    <div className="relative w-full h-20 md:h-28 xl:h-40 flex items-center justify-center overflow-hidden mb-2 bg-slate-100/50 rounded-xl border border-slate-200 shadow-inner flex-shrink-0">
-      <div className="absolute top-0 bottom-0 left-1/2 w-1 bg-gray-300 border-l border-dashed border-gray-500 z-0 transform -translate-x-1/2"></div>
-      
-      <div 
-        className="flex items-center transition-all duration-300 ease-linear z-10 scale-90 md:scale-100"
-        style={{ transform: `translateX(${-offset}px)` }}
-      >
-        <div className="mr-2 md:mr-8 flex flex-col items-center">
-           <Stickman color="#3B82F6" isPulling={true} direction="left" />
-        </div>
-
-        <div className="w-48 md:w-96 h-2 md:h-4 bg-amber-700 rounded relative shadow-sm flex items-center">
-             {/* Repstruktur */}
-             <div className="w-full h-full opacity-30 bg-[repeating-linear-gradient(45deg,transparent,transparent_10px,#000_10px,#000_12px)]"></div>
-            {/* Knytpunkt mitten */}
-            <div className="absolute left-1/2 top-1/2 w-6 h-6 md:w-8 md:h-8 bg-red-600 rounded-full transform -translate-x-1/2 -translate-y-1/2 border-4 border-white shadow-md"></div>
-        </div>
-
-        <div className="ml-2 md:ml-8 flex flex-col items-center">
-          <Stickman color="#EF4444" isPulling={true} direction="right" />
-        </div>
-      </div>
-      
-      <div className="absolute bottom-1 left-3 text-xs md:text-lg font-black text-blue-600 max-w-[150px] truncate drop-shadow-sm">{teamNames.p1}</div>
-      <div className="absolute bottom-1 right-3 text-xs md:text-lg font-black text-red-600 max-w-[150px] truncate drop-shadow-sm">{teamNames.p2}</div>
-    </div>
-  );
-};
-
-// --- Panel för en spelare (Fråga + Knappsats) ---
-const PlayerPanel = ({ playerKey, question, input, message, onKeyPress, colorClass, bgClass, borderColorClass, teamName, layout = 'vertical' }) => {
-  const isP1 = playerKey === 'p1';
-  // Om layout är horizontal, lägg fråga/svar till vänster och knappar till höger
-  const isHorizontal = layout === 'horizontal';
-  
-  return (
-    <div className={`flex ${isHorizontal ? 'flex-row' : 'flex-col'} h-full w-full ${borderColorClass} border-4 rounded-3xl overflow-hidden shadow-lg transform transition-transform bg-slate-50`}>
-      
-      {/* Vänster Sektion (Vid Horizontal): Fråga + Input */}
-      <div className={`flex flex-col ${isHorizontal ? 'w-1/2 border-r-4' : 'flex-grow-[1] border-b-4'} ${borderColorClass} relative`}>
-        
-        {/* Frågekort */}
-        <div className={`${bgClass} p-2 md:p-4 text-center text-white flex-grow flex flex-col justify-center relative min-h-[100px] md:min-h-[140px]`}>
-          {message && (
-              <div className={`absolute inset-0 flex items-center justify-center text-4xl md:text-6xl font-black uppercase tracking-widest z-20 animate-pulse ${message.includes('RÄTT') ? 'bg-green-500' : 'bg-red-500'}`}>
-                {message}
-              </div>
-          )}
-          <div className="text-4xl md:text-6xl xl:text-8xl font-mono font-bold tracking-widest drop-shadow-md">
-            {question.text}
-          </div>
-          <div className="text-xl md:text-3xl opacity-80 mt-1 md:mt-2 font-mono">= ?</div>
-        </div>
-
-        {/* Input Display */}
-        <div className="bg-white border-slate-200 p-2 h-16 md:h-24 flex items-center justify-center relative flex-shrink-0">
-          <span className="text-xs md:text-sm font-bold text-slate-400 absolute top-2 left-4 uppercase tracking-tighter">{teamName}</span>
-          <span className="text-4xl md:text-6xl font-bold text-slate-800 tracking-widest min-h-[40px]">
-            {input || <span className="opacity-10">...</span>}
-          </span>
-        </div>
-      </div>
-
-      {/* Höger/Botten Sektion: Keypad */}
-      <div className={`bg-slate-100 p-2 md:p-4 ${isHorizontal ? 'w-1/2' : 'flex-grow-[2]'}`}>
-        <div className="grid grid-cols-3 gap-2 md:gap-4 h-full">
-          {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((num) => (
-            <button
-              key={num}
-              onClick={() => onKeyPress(playerKey, num.toString())}
-              className="bg-white shadow-[0_2px_0_0_rgba(0,0,0,0.1)] active:shadow-none active:translate-y-[2px] text-slate-700 text-3xl md:text-5xl font-bold rounded-xl transition-all border-2 border-slate-200 hover:bg-white hover:border-slate-300 flex items-center justify-center"
+        // --- Ikoner (SVG-komponenter för att slippa externa bibliotek) ---
+        const IconBase = ({ children, size = 24, className = "" }) => (
+            <svg 
+                xmlns="http://www.w3.org/2000/svg" 
+                width={size} 
+                height={size} 
+                viewBox="0 0 24 24" 
+                fill="none" 
+                stroke="currentColor" 
+                strokeWidth="2" 
+                strokeLinecap="round" 
+                strokeLinejoin="round" 
+                className={className}
             >
-              {num}
-            </button>
-          ))}
-          
-          <button
-            onClick={() => onKeyPress(playerKey, 'C')}
-            className="bg-red-100 shadow-[0_2px_0_0_rgba(185,28,28,0.2)] active:shadow-none active:translate-y-[2px] text-red-600 text-2xl md:text-4xl font-bold rounded-xl hover:bg-red-200 border-2 border-red-200 flex items-center justify-center"
-          >
-            C
-          </button>
-          
-          <button
-            onClick={() => onKeyPress(playerKey, '0')}
-            className="bg-white shadow-[0_2px_0_0_rgba(0,0,0,0.1)] active:shadow-none active:translate-y-[2px] text-slate-700 text-3xl md:text-5xl font-bold rounded-xl transition-all border-2 border-slate-200 hover:bg-white hover:border-slate-300 flex items-center justify-center"
-          >
-            0
-          </button>
+                {children}
+            </svg>
+        );
 
-          <button
-            onClick={() => onKeyPress(playerKey, 'Go')}
-            className={`${isP1 ? 'bg-blue-500 hover:bg-blue-600 shadow-[0_2px_0_0_rgba(29,78,216,0.5)]' : 'bg-red-500 hover:bg-red-600 shadow-[0_2px_0_0_rgba(185,28,28,0.5)]'} active:shadow-none active:translate-y-[2px] text-white text-2xl md:text-4xl font-bold rounded-xl transition-all border-2 border-transparent flex items-center justify-center`}
-          >
-            Go
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
+        const Play = (props) => <IconBase {...props}><polygon points="5 3 19 12 5 21 5 3"></polygon></IconBase>;
+        const Settings = (props) => <IconBase {...props}><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.09a2 2 0 0 1-1-1.74v-.47a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></IconBase>;
+        const RotateCcw = (props) => <IconBase {...props}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></IconBase>;
+        const Home = (props) => <IconBase {...props}><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></IconBase>;
+        const Trophy = (props) => <IconBase {...props}><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17"></path><path d="M14 14.66V17"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path><path d="M10 22v-1.34a2 2 0 0 1 .59-1.42l3.41-3.41"></path><path d="M14 22v-1.34a2 2 0 0 0-.59-1.42l-3.41-3.41"></path></IconBase>;
+        const AlertCircle = (props) => <IconBase {...props}><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></IconBase>;
+        const User = (props) => <IconBase {...props}><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></IconBase>;
+        const Users = (props) => <IconBase {...props}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></IconBase>;
+        const Sparkles = (props) => <IconBase {...props}><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path><path d="M5 3v4"></path><path d="M9 5H5"></path></IconBase>;
+        const ScrollText = (props) => <IconBase {...props}><path d="M8 21h12a2 2 0 0 0 2-2v-2a10 10 0 0 0-10-10"></path><path d="M19 21v-2a10 10 0 0 0-20 0v2"></path><path d="M2 21h17"></path><path d="M2 17a6 6 0 0 1 6-6"></path></IconBase>;
+        const Loader2 = (props) => <IconBase {...props} className={`${props.className} animate-spin`}><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></IconBase>;
+        const Maximize = (props) => <IconBase {...props}><path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M21 8V5a2 2 0 0 0-2-2h-3"></path><path d="M3 16v3a2 2 0 0 0 2 2h3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path></IconBase>;
+        const Minimize = (props) => <IconBase {...props}><path d="M8 3v3a2 2 0 0 1-2 2H3"></path><path d="M21 8h-3a2 2 0 0 1-2-2V3"></path><path d="M3 16h3a2 2 0 0 1 2 2v3"></path><path d="M16 21v-3a2 2 0 0 1 2-2h3"></path></IconBase>;
 
+        // --- API Inställningar ---
+        // OBS: Lägg till din API-nyckel nedan om du vill att AI-funktionerna ska fungera fullt ut.
+        // Annars kommer spelet att använda inbyggda reserv-svar.
+        const apiKey = ""; 
+        const genAI = new GoogleGenerativeAI(apiKey);
+        const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-preview-09-2025" });
 
-// --- Huvudapplikationen ---
+        // --- Komponenter för grafiken (Gubbarna och repet) ---
 
-export default function MathTugOfWar() {
-  const [gameState, setGameState] = useState('menu'); // 'menu', 'playing', 'gameover'
-  const [gameMode, setGameMode] = useState('pvc'); // 'pvc', 'pvp'
-  const [isFullscreen, setIsFullscreen] = useState(false);
-  
-  const [settings, setSettings] = useState({
-    operation: 'multiplication',
-    difficulty: 'medium',
-  });
-  
-  const [position, setPosition] = useState(50); 
-  const [questions, setQuestions] = useState({ p1: {text: '', answer: 0}, p2: {text: '', answer: 0} });
-  const [inputs, setInputs] = useState({ p1: '', p2: '' });
-  const [messages, setMessages] = useState({ p1: '', p2: '' });
-  const [scores, setScores] = useState({ p1: 0, p2: 0 });
-  const [winner, setWinner] = useState(null); 
-  
-  // AI och Data Tracking
-  const [teamNames, setTeamNames] = useState({ p1: 'Lag Blå', p2: 'Lag Röd', story: '' });
-  const [matchLog, setMatchLog] = useState([]); // { player, question, userAnswer, isCorrect }
-  const [aiAnalysis, setAiAnalysis] = useState(null);
-  const [isLoadingAi, setIsLoadingAi] = useState(false);
-  const [isGeneratingTeams, setIsGeneratingTeams] = useState(false);
+        const Stickman = ({ color, isPulling, direction }) => {
+            return (
+                <svg viewBox="0 0 100 100" className={`w-14 h-16 md:w-20 md:h-24 xl:w-28 xl:h-36 transform transition-transform ${isPulling ? 'scale-105' : 'scale-100'}`}>
+                <circle cx="50" cy="20" r="15" fill={color} stroke="black" strokeWidth="2" />
+                <line x1="50" y1="35" x2="50" y2="70" stroke="black" strokeWidth="4" />
+                <line x1="50" y1="70" x2="20" y2="95" stroke="black" strokeWidth="4" />
+                <line x1="50" y1="70" x2="80" y2="95" stroke="black" strokeWidth="4" />
+                <path 
+                    d={direction === 'left' ? "M50 45 L80 50" : "M50 45 L20 50"} 
+                    stroke="black" 
+                    strokeWidth="4" 
+                />
+                </svg>
+            );
+        };
 
-  const loopRef = useRef(null);
+        const Rope = ({ position, teamNames }) => {
+            // 0 = Vänster (Blå) Vinner, 100 = Höger (Röd) Vinner
+            const offset = (position - 50) * 3; 
 
-  // --- GEMINI API FUNKTIONER ---
-
-  const generateFunnyTeams = async () => {
-    setIsGeneratingTeams(true);
-    try {
-      const prompt = `Hitta på två roliga, knasiga lag för en dragkamp (t.ex. "Rymd-Katter" mot "Disco-Hundar"). Skriv också en superkort (max 15 ord) rolig anledning till varför de tävlar. Svara ENDAST med JSON: {"p1": "Namn1", "p2": "Namn2", "story": "Anledning"}.`;
-      
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      let text = response.text();
-      text = text.replace(/```json/g, '').replace(/```/g, '').trim();
-      
-      const data = JSON.parse(text);
-      setTeamNames({ p1: data.p1, p2: data.p2, story: data.story });
-    } catch (error) {
-      console.error("Kunde inte generera lagnamn:", error);
-      setTeamNames({ p1: 'Glada Gänget', p2: 'Sura Citroner', story: 'Det blev fel på AI-motorn, men vi kör ändå!' });
-    } finally {
-      setIsGeneratingTeams(false);
-    }
-  };
-
-  const generatePostGameAnalysis = async (winnerKey) => {
-    setIsLoadingAi(true);
-    try {
-      const winningTeam = winnerKey === 'p1' ? teamNames.p1 : teamNames.p2;
-      
-      // Filtrera ut relevanta fel för att ge tips
-      const mistakes = matchLog.filter(log => !log.isCorrect && log.player === 'p1').map(l => l.question);
-      const mistakeStr = mistakes.length > 0 ? mistakes.slice(0, 5).join(", ") : "Inga fel! Perfekt runda.";
-
-      const prompt = `
-        Du är en entusiastisk sportkommentator och mattecoach.
-        Matchen i dragkamp mellan ${teamNames.p1} och ${teamNames.p2} är slut.
-        Vinnare: ${winningTeam}.
-        
-        Uppgift 1: Skriv ett kort, energifyllt matchreferat (max 40 ord) på Svenska.
-        Uppgift 2: Ge ett specifikt mattetips till ${teamNames.p1} baserat på deras misstag: [${mistakeStr}]. Var snäll och pedagogisk.
-        
-        Svara i JSON: { "referat": "...", "tips": "..." }
-      `;
-
-      const result = await model.generateContent(prompt);
-      const response = await result.response;
-      let text = response.text();
-      text = text.replace(/```json/g, '').replace(/```/g, '').trim();
-      
-      const data = JSON.parse(text);
-      setAiAnalysis(data);
-
-    } catch (error) {
-      console.error("AI Error:", error);
-      setAiAnalysis({ 
-        referat: "Vilken otrolig match! Det sprakade om repet!", 
-        tips: "Försök att ta det lite lugnare nästa gång och dubbelkolla svaren!" 
-      });
-    } finally {
-      setIsLoadingAi(false);
-    }
-  };
-
-  // --- SPEL LOGIK ---
-
-  const createQuestion = (ops, diff) => {
-    let num1, num2, text, answer;
-    let min = 1, max = 10;
-    
-    if (diff === 'medium') { max = 20; min = 2; }
-    if (diff === 'hard') { max = 50; min = 5; }
-    if (diff === 'medium' && ops === 'multiplication') { max = 12; }
-    if (diff === 'hard' && ops === 'multiplication') { max = 20; }
-
-    switch (ops) {
-      case 'addition':
-        num1 = Math.floor(Math.random() * (max - min + 1)) + min;
-        num2 = Math.floor(Math.random() * (max - min + 1)) + min;
-        text = `${num1} + ${num2}`;
-        answer = num1 + num2;
-        break;
-      case 'subtraction':
-        num1 = Math.floor(Math.random() * (max - min + 1)) + min;
-        num2 = Math.floor(Math.random() * num1) + 1;
-        text = `${num1} - ${num2}`;
-        answer = num1 - num2;
-        break;
-      case 'multiplication':
-        const multMax = diff === 'easy' ? 9 : diff === 'medium' ? 12 : 15;
-        num1 = Math.floor(Math.random() * multMax) + 1;
-        num2 = Math.floor(Math.random() * 10) + 1;
-        text = `${num1} × ${num2}`;
-        answer = num1 * num2;
-        break;
-      case 'division':
-        const divFactor = diff === 'easy' ? 5 : 12;
-        num2 = Math.floor(Math.random() * divFactor) + 2; 
-        answer = Math.floor(Math.random() * 10) + 1;
-        num1 = num2 * answer;
-        text = `${num1} / ${num2}`;
-        break;
-      default:
-        text = "1 + 1";
-        answer = 2;
-    }
-    return { text, answer };
-  };
-
-  const generateQuestionFor = useCallback((playerKey) => {
-    const q = createQuestion(settings.operation, settings.difficulty);
-    setQuestions(prev => ({ ...prev, [playerKey]: q }));
-    setInputs(prev => ({ ...prev, [playerKey]: '' }));
-  }, [settings]);
-
-  const startGame = () => {
-    setGameState('playing');
-    setPosition(50);
-    setScores({ p1: 0, p2: 0 });
-    setWinner(null);
-    setMessages({ p1: '', p2: '' });
-    setMatchLog([]); 
-    setAiAnalysis(null);
-    
-    if (!teamNames.story) {
-        setTeamNames({ p1: 'Lag Blå', p2: 'Lag Röd', story: '' });
-    }
-    
-    const q1 = createQuestion(settings.operation, settings.difficulty);
-    const q2 = createQuestion(settings.operation, settings.difficulty);
-    setQuestions({ p1: q1, p2: q2 });
-    setInputs({ p1: '', p2: '' });
-  };
-
-  const handleKeyPress = (playerKey, value) => {
-    if (gameState !== 'playing') return;
-    if (value === 'C') {
-      setInputs(prev => ({ ...prev, [playerKey]: '' }));
-      return;
-    }
-    if (value === 'Go') {
-      checkAnswer(playerKey);
-      return;
-    }
-    setInputs(prev => ({ ...prev, [playerKey]: prev[playerKey] + value }));
-  };
-
-  const checkAnswer = (playerKey) => {
-    const val = parseInt(inputs[playerKey]);
-    if (isNaN(val)) return;
-
-    const currentQ = questions[playerKey];
-    const isCorrect = val === currentQ.answer;
-
-    setMatchLog(prev => [...prev, {
-        player: playerKey,
-        question: currentQ.text,
-        userAnswer: val,
-        correctAnswer: currentQ.answer,
-        isCorrect: isCorrect
-    }]);
-
-    if (isCorrect) {
-      setMessages(prev => ({ ...prev, [playerKey]: 'RÄTT!' }));
-      setScores(prev => ({ ...prev, [playerKey]: prev[playerKey] + 1 }));
-      
-      const pullDir = playerKey === 'p1' ? -1 : 1;
-      const pullStrength = 8;
-      
-      setPosition(prev => {
-        const newPos = prev + (pullDir * pullStrength);
-        return Math.max(0, Math.min(100, newPos));
-      });
-
-      setTimeout(() => {
-        setMessages(prev => ({ ...prev, [playerKey]: '' }));
-        generateQuestionFor(playerKey);
-      }, 500);
-
-    } else {
-      setMessages(prev => ({ ...prev, [playerKey]: 'FEL!' }));
-      
-      const pushBack = playerKey === 'p1' ? 4 : -4;
-       setPosition(prev => {
-        const newPos = prev + pushBack;
-        return Math.max(0, Math.min(100, newPos));
-      });
-
-      setInputs(prev => ({ ...prev, [playerKey]: '' }));
-      setTimeout(() => setMessages(prev => ({ ...prev, [playerKey]: '' })), 800);
-    }
-  };
-
-  useEffect(() => {
-    if (gameState !== 'playing' || gameMode === 'pvp') {
-      if (loopRef.current) clearInterval(loopRef.current);
-      return;
-    }
-
-    const { difficulty } = settings;
-    let pullInterval = 1000;
-    let cpuStrength = 1;
-
-    if (difficulty === 'easy') { pullInterval = 800; cpuStrength = 1.0; }
-    if (difficulty === 'medium') { pullInterval = 600; cpuStrength = 1.5; }
-    if (difficulty === 'hard') { pullInterval = 400; cpuStrength = 2.0; }
-
-    loopRef.current = setInterval(() => {
-      setPosition((prev) => {
-        const newPos = prev + cpuStrength; 
-        if (newPos >= 100) return 100;
-        return newPos;
-      });
-    }, pullInterval);
-
-    return () => clearInterval(loopRef.current);
-  }, [gameState, settings, gameMode]);
-
-  useEffect(() => {
-    if (gameState === 'playing') {
-      if (position <= 0) {
-        endGame('p1');
-      } else if (position >= 100) {
-        endGame('p2');
-      }
-    }
-  }, [position, gameState]);
-
-  const endGame = (whoWon) => {
-    setGameState('gameover');
-    setWinner(whoWon);
-    if (loopRef.current) clearInterval(loopRef.current);
-  };
-
-  const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch((e) => {
-        console.log(e);
-      });
-      setIsFullscreen(true);
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen();
-        setIsFullscreen(false);
-      }
-    }
-  };
-
-  // --- RENDER ---
-
-  if (gameState === 'menu') {
-    return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4 font-sans overflow-y-auto">
-        <div className="bg-white rounded-3xl shadow-2xl p-6 md:p-8 max-w-2xl w-full text-center border-4 border-slate-200 my-4">
-          <div className="mb-6 flex justify-center">
-            <div className="bg-blue-100 p-6 rounded-full animate-bounce-slow">
-               <Trophy className="w-16 h-16 md:w-20 md:h-20 text-blue-600" />
-            </div>
-          </div>
-          <h1 className="text-4xl md:text-6xl font-extrabold text-slate-800 mb-4 tracking-tight">Dragkampen</h1>
-          <p className="text-lg md:text-xl text-slate-500 mb-8">Utmana klassen eller datorn!</p>
-
-          {/* AI Theme Generator Button */}
-          <div className="mb-8">
-             {teamNames.story ? (
-                 <div className="bg-purple-50 border-2 border-purple-200 p-6 rounded-2xl text-left animate-in fade-in zoom-in duration-300 shadow-sm">
-                     <div className="flex justify-between items-start mb-2">
-                         <h3 className="text-purple-700 font-bold text-sm uppercase tracking-wide">Dagens Match</h3>
-                         <button onClick={() => setTeamNames({p1: 'Lag Blå', p2: 'Lag Röd', story: ''})} className="text-sm font-semibold text-slate-400 hover:text-slate-600 px-3 py-1 bg-white rounded-lg border">Återställ</button>
-                     </div>
-                     <p className="font-black text-slate-800 text-2xl mb-2">{teamNames.p1} <span className="text-slate-400 font-normal text-lg">vs</span> {teamNames.p2}</p>
-                     <p className="text-lg text-slate-600 italic">"{teamNames.story}"</p>
-                 </div>
-             ) : (
-                <button 
-                    onClick={generateFunnyTeams}
-                    disabled={isGeneratingTeams}
-                    className="w-full py-5 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white rounded-2xl font-bold flex items-center justify-center gap-3 shadow-lg hover:shadow-xl transition-all active:scale-98 text-lg md:text-xl"
+            return (
+                <div className="relative w-full h-20 md:h-28 xl:h-40 flex items-center justify-center overflow-hidden mb-2 bg-slate-100/50 rounded-xl border border-slate-200 shadow-inner flex-shrink-0">
+                <div className="absolute top-0 bottom-0 left-1/2 w-1 bg-gray-300 border-l border-dashed border-gray-500 z-0 transform -translate-x-1/2"></div>
+                
+                <div 
+                    className="flex items-center transition-all duration-300 ease-linear z-10 scale-90 md:scale-100"
+                    style={{ transform: `translateX(${-offset}px)` }}
                 >
-                    {isGeneratingTeams ? <Loader2 className="animate-spin" size={28}/> : <Sparkles size={28} />} 
-                    {isGeneratingTeams ? "Hittar på..." : "Slumpa Roliga Lag (AI)"}
-                </button>
-             )}
-          </div>
+                    <div className="mr-2 md:mr-8 flex flex-col items-center">
+                    <Stickman color="#3B82F6" isPulling={true} direction="left" />
+                    </div>
 
-          <div className="bg-slate-50 p-6 rounded-2xl mb-8 border-2 border-slate-200">
-            <label className="block text-sm font-bold text-slate-400 uppercase tracking-wider mb-4">Välj Motståndare</label>
-            <div className="flex gap-6">
-               <button 
-                 onClick={() => setGameMode('pvc')}
-                 className={`flex-1 p-6 rounded-2xl border-4 flex flex-col items-center gap-3 transition-all ${gameMode === 'pvc' ? 'border-blue-500 bg-blue-50 text-blue-700 transform scale-105 shadow-lg' : 'border-slate-200 bg-white text-slate-400 hover:border-slate-300'}`}
-               >
-                 <User size={32} className="md:w-10 md:h-10" />
-                 <span className="font-bold text-lg md:text-xl">1 Spelare</span>
-               </button>
-               <button 
-                 onClick={() => setGameMode('pvp')}
-                 className={`flex-1 p-6 rounded-2xl border-4 flex flex-col items-center gap-3 transition-all ${gameMode === 'pvp' ? 'border-indigo-500 bg-indigo-50 text-indigo-700 transform scale-105 shadow-lg' : 'border-slate-200 bg-white text-slate-400 hover:border-slate-300'}`}
-               >
-                 <Users size={32} className="md:w-10 md:h-10" />
-                 <span className="font-bold text-lg md:text-xl">2 Spelare</span>
-               </button>
-            </div>
-          </div>
+                    <div className="w-48 md:w-96 h-2 md:h-4 bg-amber-700 rounded relative shadow-sm flex items-center">
+                        <div className="w-full h-full opacity-30 bg-[repeating-linear-gradient(45deg,transparent,transparent_10px,#000_10px,#000_12px)]"></div>
+                        <div className="absolute left-1/2 top-1/2 w-6 h-6 md:w-8 md:h-8 bg-red-600 rounded-full transform -translate-x-1/2 -translate-y-1/2 border-4 border-white shadow-md"></div>
+                    </div>
 
-          <div className="space-y-6 mb-10 text-left">
-            <div>
-              <label className="block text-sm font-bold text-slate-400 uppercase tracking-wider mb-2">Räknesätt</label>
-              <div className="grid grid-cols-2 gap-3">
-                {['addition', 'subtraction', 'multiplication', 'division'].map(op => (
-                  <button
-                    key={op}
-                    onClick={() => setSettings({ ...settings, operation: op })}
-                    className={`p-4 rounded-xl text-md md:text-lg font-bold transition-colors ${
-                      settings.operation === op 
-                      ? 'bg-slate-800 text-white shadow-md' 
-                      : 'bg-white border-2 border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {op === 'addition' && '+ Addition'}
-                    {op === 'subtraction' && '- Subtraktion'}
-                    {op === 'multiplication' && '× Multiplikation'}
-                    {op === 'division' && '/ Division'}
-                  </button>
-                ))}
-              </div>
-            </div>
+                    <div className="ml-2 md:ml-8 flex flex-col items-center">
+                    <Stickman color="#EF4444" isPulling={true} direction="right" />
+                    </div>
+                </div>
+                
+                <div className="absolute bottom-1 left-3 text-xs md:text-lg font-black text-blue-600 max-w-[150px] truncate drop-shadow-sm">{teamNames.p1}</div>
+                <div className="absolute bottom-1 right-3 text-xs md:text-lg font-black text-red-600 max-w-[150px] truncate drop-shadow-sm">{teamNames.p2}</div>
+                </div>
+            );
+        };
 
-            <div>
-              <label className="block text-sm font-bold text-slate-400 uppercase tracking-wider mb-2">Svårighetsgrad</label>
-              <div className="flex gap-3">
-                {['easy', 'medium', 'hard'].map(diff => (
-                  <button
-                    key={diff}
-                    onClick={() => setSettings({ ...settings, difficulty: diff })}
-                    className={`flex-1 p-4 rounded-xl text-md md:text-lg font-bold capitalize transition-colors ${
-                      settings.difficulty === diff 
-                      ? 'bg-slate-800 text-white shadow-md' 
-                      : 'bg-white border-2 border-slate-200 text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {diff === 'easy' && 'Lätt'}
-                    {diff === 'medium' && 'Medel'}
-                    {diff === 'hard' && 'Svår'}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
+        const PlayerPanel = ({ playerKey, question, input, message, onKeyPress, colorClass, bgClass, borderColorClass, teamName, layout = 'vertical' }) => {
+            const isP1 = playerKey === 'p1';
+            const isHorizontal = layout === 'horizontal';
+            
+            return (
+                <div className={`flex ${isHorizontal ? 'flex-row' : 'flex-col'} h-full w-full ${borderColorClass} border-4 rounded-3xl overflow-hidden shadow-lg transform transition-transform bg-slate-50`}>
+                
+                {/* Vänster Sektion (Vid Horizontal): Fråga + Input */}
+                <div className={`flex flex-col ${isHorizontal ? 'w-1/2 border-r-4' : 'flex-grow-[1] border-b-4'} ${borderColorClass} relative`}>
+                    
+                    {/* Frågekort */}
+                    <div className={`${bgClass} p-2 md:p-4 text-center text-white flex-grow flex flex-col justify-center relative min-h-[100px] md:min-h-[140px]`}>
+                    {message && (
+                        <div className={`absolute inset-0 flex items-center justify-center text-4xl md:text-6xl font-black uppercase tracking-widest z-20 animate-pulse ${message.includes('RÄTT') ? 'bg-green-500' : 'bg-red-500'}`}>
+                            {message}
+                        </div>
+                    )}
+                    <div className="text-4xl md:text-6xl xl:text-8xl font-mono font-bold tracking-widest drop-shadow-md">
+                        {question.text}
+                    </div>
+                    <div className="text-xl md:text-3xl opacity-80 mt-1 md:mt-2 font-mono">= ?</div>
+                    </div>
 
-          <button 
-            onClick={startGame}
-            className="w-full bg-green-500 hover:bg-green-600 text-white text-2xl md:text-3xl font-black py-6 rounded-3xl shadow-[0_6px_0_0_rgb(21,128,61)] active:shadow-none active:translate-y-[6px] transform transition flex items-center justify-center gap-4"
-          >
-            <Play fill="currentColor" size={32} /> STARTA MATCHEN
-          </button>
-        </div>
-      </div>
-    );
-  }
+                    {/* Input Display */}
+                    <div className="bg-white border-slate-200 p-2 h-16 md:h-24 flex items-center justify-center relative flex-shrink-0">
+                    <span className="text-xs md:text-sm font-bold text-slate-400 absolute top-2 left-4 uppercase tracking-tighter">{teamName}</span>
+                    <span className="text-4xl md:text-6xl font-bold text-slate-800 tracking-widest min-h-[40px]">
+                        {input || <span className="opacity-10">...</span>}
+                    </span>
+                    </div>
+                </div>
 
-  if (gameState === 'gameover') {
-    let winTitle = '';
-    let winColor = '';
-    
-    const winnerName = winner === 'p1' ? teamNames.p1 : teamNames.p2;
+                {/* Höger/Botten Sektion: Keypad */}
+                <div className={`bg-slate-100 p-2 md:p-4 ${isHorizontal ? 'w-1/2' : 'flex-grow-[2]'}`}>
+                    <div className="grid grid-cols-3 gap-2 md:gap-4 h-full">
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((num) => (
+                        <button
+                        key={num}
+                        onClick={() => onKeyPress(playerKey, num.toString())}
+                        className="bg-white shadow-[0_2px_0_0_rgba(0,0,0,0.1)] active:shadow-none active:translate-y-[2px] text-slate-700 text-3xl md:text-5xl font-bold rounded-xl transition-all border-2 border-slate-200 hover:bg-white hover:border-slate-300 flex items-center justify-center"
+                        >
+                        {num}
+                        </button>
+                    ))}
+                    
+                    <button
+                        onClick={() => onKeyPress(playerKey, 'C')}
+                        className="bg-red-100 shadow-[0_2px_0_0_rgba(185,28,28,0.2)] active:shadow-none active:translate-y-[2px] text-red-600 text-2xl md:text-4xl font-bold rounded-xl hover:bg-red-200 border-2 border-red-200 flex items-center justify-center"
+                    >
+                        C
+                    </button>
+                    
+                    <button
+                        onClick={() => onKeyPress(playerKey, '0')}
+                        className="bg-white shadow-[0_2px_0_0_rgba(0,0,0,0.1)] active:shadow-none active:translate-y-[2px] text-slate-700 text-3xl md:text-5xl font-bold rounded-xl transition-all border-2 border-slate-200 hover:bg-white hover:border-slate-300 flex items-center justify-center"
+                    >
+                        0
+                    </button>
 
-    if (gameMode === 'pvc') {
-        winTitle = winner === 'p1' ? 'DU VANN!' : 'DATORN VANN!';
-        winColor = winner === 'p1' ? 'text-yellow-600' : 'text-red-600';
-    } else {
-        winTitle = `${winnerName} VANN!`;
-        winColor = winner === 'p1' ? 'text-blue-600' : 'text-red-600';
-    }
+                    <button
+                        onClick={() => onKeyPress(playerKey, 'Go')}
+                        className={`${isP1 ? 'bg-blue-500 hover:bg-blue-600 shadow-[0_2px_0_0_rgba(29,78,216,0.5)]' : 'bg-red-500 hover:bg-red-600 shadow-[0_2px_0_0_rgba(185,28,28,0.5)]'} active:shadow-none active:translate-y-[2px] text-white text-2xl md:text-4xl font-bold rounded-xl transition-all border-2 border-transparent flex items-center justify-center`}
+                    >
+                        Go
+                    </button>
+                    </div>
+                </div>
+                </div>
+            );
+        };
 
-    return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4 overflow-y-auto">
-        <div className="bg-white rounded-3xl shadow-2xl p-8 max-w-2xl w-full text-center border-8 border-slate-200 my-4">
-          <div className="mb-6 flex justify-center">
-            <div className={`p-8 rounded-full ${winner === 'p1' ? 'bg-blue-100' : 'bg-red-100'}`}>
-               <Trophy className={`w-24 h-24 ${winner === 'p1' ? 'text-blue-600' : 'text-red-600'}`} />
-            </div>
-          </div>
-          
-          <h2 className={`text-4xl md:text-6xl font-black mb-4 uppercase ${winColor}`}>
-            {winTitle}
-          </h2>
-          <p className="text-slate-500 mb-8 text-2xl">
-            Bra kämpat!
-          </p>
+        // --- Huvudapplikationen ---
 
-          {/* AI Analys Sektion */}
-          <div className="mb-8">
-             {!aiAnalysis ? (
-                 <button 
-                    onClick={() => generatePostGameAnalysis(winner)}
-                    disabled={isLoadingAi}
-                    className="w-full py-5 bg-purple-100 hover:bg-purple-200 text-purple-700 rounded-2xl font-bold flex items-center justify-center gap-3 transition-all text-xl border-2 border-purple-200"
-                 >
-                    {isLoadingAi ? <Loader2 className="animate-spin" size={28}/> : <Sparkles size={28} />}
-                    {isLoadingAi ? "AI-Coachen tänker..." : "Fråga AI-Coachen"}
-                 </button>
-             ) : (
-                 <div className="bg-purple-50 border-2 border-purple-200 rounded-2xl p-6 text-left animate-in fade-in zoom-in duration-300">
-                     <div className="flex items-center gap-2 mb-3 text-purple-700 font-bold uppercase text-sm tracking-wider">
-                         <ScrollText size={18} /> Matchreferat
-                     </div>
-                     <p className="text-lg md:text-xl text-slate-800 mb-6 italic leading-relaxed">"{aiAnalysis.referat}"</p>
-                     
-                     <div className="flex items-center gap-2 mb-3 text-indigo-700 font-bold uppercase text-sm tracking-wider">
-                         <Sparkles size={18} /> Tips från Coachen
-                     </div>
-                     <p className="text-lg md:text-xl text-slate-800 font-medium leading-relaxed">{aiAnalysis.tips}</p>
-                 </div>
-             )}
-          </div>
+        function MathTugOfWar() {
+            const [gameState, setGameState] = useState('menu'); // 'menu', 'playing', 'gameover'
+            const [gameMode, setGameMode] = useState('pvc'); // 'pvc', 'pvp'
+            const [isFullscreen, setIsFullscreen] = useState(false);
+            
+            const [settings, setSettings] = useState({
+                operation: 'multiplication',
+                difficulty: 'medium',
+            });
+            
+            const [position, setPosition] = useState(50); 
+            const [questions, setQuestions] = useState({ p1: {text: '', answer: 0}, p2: {text: '', answer: 0} });
+            const [inputs, setInputs] = useState({ p1: '', p2: '' });
+            const [messages, setMessages] = useState({ p1: '', p2: '' });
+            const [scores, setScores] = useState({ p1: 0, p2: 0 });
+            const [winner, setWinner] = useState(null); 
+            
+            const [teamNames, setTeamNames] = useState({ p1: 'Lag Blå', p2: 'Lag Röd', story: '' });
+            const [matchLog, setMatchLog] = useState([]); 
+            const [aiAnalysis, setAiAnalysis] = useState(null);
+            const [isLoadingAi, setIsLoadingAi] = useState(false);
+            const [isGeneratingTeams, setIsGeneratingTeams] = useState(false);
 
-          <div className="flex gap-6">
-            <button 
-              onClick={() => setGameState('menu')}
-              className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-700 py-5 rounded-2xl font-bold flex items-center justify-center gap-3 text-xl"
-            >
-              <Home size={28} /> Meny
-            </button>
-            <button 
-              onClick={startGame}
-              className="flex-1 bg-slate-800 hover:bg-slate-900 text-white py-5 rounded-2xl font-bold flex items-center justify-center gap-3 shadow-lg text-xl"
-            >
-              <RotateCcw size={28} /> Igen
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+            const loopRef = useRef(null);
 
-  // GAME PLAY SCREEN
-  return (
-    <div className={`h-screen bg-slate-50 flex flex-col p-2 md:p-4 font-sans select-none overflow-hidden ${isFullscreen ? 'bg-slate-100' : ''}`}>
-      
-      {/* Header */}
-      <div className="w-full flex justify-between items-start mb-2 px-2 flex-shrink-0">
-        <button onClick={() => setGameState('menu')} className="p-3 bg-white rounded-2xl shadow-md border-2 border-slate-200 text-slate-500 hover:text-slate-800 hover:scale-105 transition-transform">
-          <Settings size={24} />
-        </button>
-        
-        <div className="flex flex-col items-center">
-             <h2 className="font-bold text-slate-400 uppercase tracking-widest text-sm md:text-lg">Dragkampen</h2>
-             {teamNames.story && (
-               <div className="hidden md:block bg-purple-100 text-purple-700 px-4 py-1 rounded-full text-sm font-bold mt-1 max-w-lg truncate shadow-sm">
-                 {teamNames.story}
-               </div>
-             )}
-        </div>
+            // --- API ---
+            const generateFunnyTeams = async () => {
+                setIsGeneratingTeams(true);
+                try {
+                    const prompt = `Hitta på två roliga, knasiga lag för en dragkamp (t.ex. "Rymd-Katter" mot "Disco-Hundar"). Skriv också en superkort (max 15 ord) rolig anledning till varför de tävlar. Svara ENDAST med JSON: {"p1": "Namn1", "p2": "Namn2", "story": "Anledning"}.`;
+                    
+                    const result = await model.generateContent(prompt);
+                    const response = await result.response;
+                    let text = response.text();
+                    text = text.replace(/```json/g, '').replace(/```/g, '').trim();
+                    
+                    const data = JSON.parse(text);
+                    setTeamNames({ p1: data.p1, p2: data.p2, story: data.story });
+                } catch (error) {
+                    console.error("Kunde inte generera lagnamn:", error);
+                    // Fallback om API-nyckeln saknas eller fel uppstår
+                    const fallbacks = [
+                        { p1: 'Rymd-Katter', p2: 'Disco-Hundar', story: 'Kampen om den sista tonfisken!' },
+                        { p1: 'Super-Morötterna', p2: 'Arga Kaninerna', story: 'Vem äger trädgårdslandet?' },
+                        { p1: 'Glada Gänget', p2: 'Sura Citroner', story: 'Skratt mot sura miner!' }
+                    ];
+                    const randomFallback = fallbacks[Math.floor(Math.random() * fallbacks.length)];
+                    setTeamNames(randomFallback);
+                } finally {
+                    setIsGeneratingTeams(false);
+                }
+            };
 
-        <button onClick={toggleFullscreen} className="p-3 bg-white rounded-2xl shadow-md border-2 border-slate-200 text-slate-500 hover:text-slate-800 hover:scale-105 transition-transform hidden md:flex">
-          {isFullscreen ? <Minimize size={24} /> : <Maximize size={24} />}
-        </button>
-        <div className="w-12 md:hidden"></div> 
-      </div>
+            const generatePostGameAnalysis = async (winnerKey) => {
+                setIsLoadingAi(true);
+                try {
+                    const winningTeam = winnerKey === 'p1' ? teamNames.p1 : teamNames.p2;
+                    
+                    const mistakes = matchLog.filter(log => !log.isCorrect && log.player === 'p1').map(l => l.question);
+                    const mistakeStr = mistakes.length > 0 ? mistakes.slice(0, 5).join(", ") : "Inga fel! Perfekt runda.";
 
-      {/* Dragkamp Repet */}
-      <div className="w-full max-w-7xl mx-auto mb-2 px-2 flex-shrink-0">
-        <Rope position={position} teamNames={teamNames} />
-      </div>
+                    const prompt = `
+                        Du är en entusiastisk sportkommentator och mattecoach.
+                        Matchen i dragkamp mellan ${teamNames.p1} och ${teamNames.p2} är slut.
+                        Vinnare: ${winningTeam}.
+                        
+                        Uppgift 1: Skriv ett kort, energifyllt matchreferat (max 40 ord) på Svenska.
+                        Uppgift 2: Ge ett specifikt mattetips till ${teamNames.p1} baserat på deras misstag: [${mistakeStr}]. Var snäll och pedagogisk.
+                        
+                        Svara i JSON: { "referat": "...", "tips": "..." }
+                    `;
 
-      {/* Spelplan - Flex container som fyller resten av höjden */}
-      <div className="flex-grow flex gap-4 md:gap-8 w-full max-w-[1800px] mx-auto items-stretch pb-2 min-h-0">
-        
-        {/* SPELARE 1 (BLÅ) */}
-        {/* Om PvC: Använd maxbredd för bättre layout och 'layout' prop för horizontal split */}
-        <div className={`flex-1 flex flex-col ${gameMode === 'pvc' ? 'max-w-7xl mx-auto w-full' : ''}`}>
-           {gameMode === 'pvp' && (
-             <div className="text-center text-blue-600 font-black mb-2 uppercase tracking-widest text-lg md:text-2xl truncate px-2">{teamNames.p1}</div>
-           )}
-           <PlayerPanel 
-             playerKey="p1"
-             question={questions.p1}
-             input={inputs.p1}
-             message={messages.p1}
-             onKeyPress={handleKeyPress}
-             colorClass="text-blue-600"
-             bgClass="bg-blue-600"
-             borderColorClass="border-blue-200"
-             teamName={teamNames.p1}
-             layout={gameMode === 'pvc' ? 'horizontal' : 'vertical'} // Byt till horizontal layout för single player
-           />
-        </div>
+                    const result = await model.generateContent(prompt);
+                    const response = await result.response;
+                    let text = response.text();
+                    text = text.replace(/```json/g, '').replace(/```/g, '').trim();
+                    
+                    const data = JSON.parse(text);
+                    setAiAnalysis(data);
 
-        {/* SPELARE 2 (RÖD) - Visas bara i PvP */}
-        {gameMode === 'pvp' && (
-          <div className="flex-1 flex flex-col">
-            <div className="text-center text-red-600 font-black mb-2 uppercase tracking-widest text-lg md:text-2xl truncate px-2">{teamNames.p2}</div>
-            <PlayerPanel 
-              playerKey="p2"
-              question={questions.p2}
-              input={inputs.p2}
-              message={messages.p2}
-              onKeyPress={handleKeyPress}
-              colorClass="text-red-600"
-              bgClass="bg-red-600"
-              borderColorClass="border-red-200"
-              teamName={teamNames.p2}
-              layout="vertical"
-            />
-          </div>
-        )}
+                } catch (error) {
+                    console.error("AI Error:", error);
+                    setAiAnalysis({ 
+                        referat: "Vilken otrolig match! Det sprakade om repet och publiken jublade!", 
+                        tips: "Bra jobbat! Försök att ta det lite lugnare nästa gång och dubbelkolla svaren!" 
+                    });
+                } finally {
+                    setIsLoadingAi(false);
+                }
+            };
 
-      </div>
-    </div>
-  );
-}
+            // --- GAME LOGIC ---
+            const createQuestion = (ops, diff) => {
+                let num1, num2, text, answer;
+                let min = 1, max = 10;
+                
+                if (diff === 'medium') { max = 20; min = 2; }
+                if (diff === 'hard') { max = 50; min = 5; }
+                if (diff === 'medium' && ops === 'multiplication') { max = 12; }
+                if (diff === 'hard' && ops === 'multiplication') { max = 20; }
+
+                switch (ops) {
+                    case 'addition':
+                        num1 = Math.floor(Math.random() * (max - min + 1)) + min;
+                        num2 = Math.floor(Math.random() * (max - min + 1)) + min;
+                        text = `${num1} + ${num2}`;
+                        answer = num1 + num2;
+                        break;
+                    case 'subtraction':
+                        num1 = Math.floor(Math.random() * (max - min + 1)) + min;
+                        num2 = Math.floor(Math.random() * num1) + 1;
+                        text = `${num1} - ${num2}`;
+                        answer = num1 - num2;
+                        break;
+                    case 'multiplication':
+                        const multMax = diff === 'easy' ? 9 : diff === 'medium' ? 12 : 15;
+                        num1 = Math.floor(Math.random() * multMax) + 1;
+                        num2 = Math.floor(Math.random() * 10) + 1;
+                        text = `${num1} × ${num2}`;
+                        answer = num1 * num2;
+                        break;
+                    case 'division':
+                        const divFactor = diff === 'easy' ? 5 : 12;
+                        num2 = Math.floor(Math.random() * divFactor) + 2; 
+                        answer = Math.floor(Math.random() * 10) + 1;
+                        num1 = num2 * answer;
+                        text = `${num1} / ${num2}`;
+                        break;
+                    default:
+                        text = "1 + 1";
+                        answer = 2;
+                }
+                return { text, answer };
+            };
+
+            const generateQuestionFor = useCallback((playerKey) => {
+                const q = createQuestion(settings.operation, settings.difficulty);
+                setQuestions(prev => ({ ...prev, [playerKey]: q }));
+                setInputs(prev => ({ ...prev, [playerKey]: '' }));
+            }, [settings]);
+
+            const startGame = () => {
+                setGameState('playing');
+                setPosition(50);
+                setScores({ p1: 0, p2: 0 });
+                setWinner(null);
+                setMessages({ p1: '', p2: '' });
+                setMatchLog([]); 
+                setAiAnalysis(null);
+                
+                if (!teamNames.story) {
+                    setTeamNames({ p1: 'Lag Blå', p2: 'Lag Röd', story: '' });
+                }
+                
+                const q1 = createQuestion(settings.operation, settings.difficulty);
+                const q2 = createQuestion(settings.operation, settings.difficulty);
+                setQuestions({ p1: q1, p2: q2 });
+                setInputs({ p1: '', p2: '' });
+            };
+
+            const handleKeyPress = (playerKey, value) => {
+                if (gameState !== 'playing') return;
+                if (value === 'C') {
+                    setInputs(prev => ({ ...prev, [playerKey]: '' }));
+                    return;
+                }
+                if (value === 'Go') {
+                    checkAnswer(playerKey);
+                    return;
+                }
+                setInputs(prev => ({ ...prev, [playerKey]: prev[playerKey] + value }));
+            };
+
+            const checkAnswer = (playerKey) => {
+                const val = parseInt(inputs[playerKey]);
+                if (isNaN(val)) return;
+
+                const currentQ = questions[playerKey];
+                const isCorrect = val === currentQ.answer;
+
+                setMatchLog(prev => [...prev, {
+                    player: playerKey,
+                    question: currentQ.text,
+                    userAnswer: val,
+                    correctAnswer: currentQ.answer,
+                    isCorrect: isCorrect
+                }]);
+
+                if (isCorrect) {
+                    setMessages(prev => ({ ...prev, [playerKey]: 'RÄTT!' }));
+                    setScores(prev => ({ ...prev, [playerKey]: prev[playerKey] + 1 }));
+                    
+                    const pullDir = playerKey === 'p1' ? -1 : 1;
+                    const pullStrength = 8;
+                    
+                    setPosition(prev => {
+                        const newPos = prev + (pullDir * pullStrength);
+                        return Math.max(0, Math.min(100, newPos));
+                    });
+
+                    setTimeout(() => {
+                        setMessages(prev => ({ ...prev, [playerKey]: '' }));
+                        generateQuestionFor(playerKey);
+                    }, 500);
+
+                } else {
+                    setMessages(prev => ({ ...prev, [playerKey]: 'FEL!' }));
+                    
+                    const pushBack = playerKey === 'p1' ? 4 : -4;
+                    setPosition(prev => {
+                        const newPos = prev + pushBack;
+                        return Math.max(0, Math.min(100, newPos));
+                    });
+
+                    setInputs(prev => ({ ...prev, [playerKey]: '' }));
+                    setTimeout(() => setMessages(prev => ({ ...prev, [playerKey]: '' })), 800);
+                }
+            };
+
+            useEffect(() => {
+                if (gameState !== 'playing' || gameMode === 'pvp') {
+                    if (loopRef.current) clearInterval(loopRef.current);
+                    return;
+                }
+
+                const { difficulty } = settings;
+                let pullInterval = 1000;
+                let cpuStrength = 1;
+
+                if (difficulty === 'easy') { pullInterval = 800; cpuStrength = 1.0; }
+                if (difficulty === 'medium') { pullInterval = 600; cpuStrength = 1.5; }
+                if (difficulty === 'hard') { pullInterval = 400; cpuStrength = 2.0; }
+
+                loopRef.current = setInterval(() => {
+                    setPosition((prev) => {
+                        const newPos = prev + cpuStrength; 
+                        if (newPos >= 100) return 100;
+                        return newPos;
+                    });
+                }, pullInterval);
+
+                return () => clearInterval(loopRef.current);
+            }, [gameState, settings, gameMode]);
+
+            useEffect(() => {
+                if (gameState === 'playing') {
+                    if (position <= 0) {
+                        endGame('p1');
+                    } else if (position >= 100) {
+                        endGame('p2');
+                    }
+                }
+            }, [position, gameState]);
+
+            const endGame = (whoWon) => {
+                setGameState('gameover');
+                setWinner(whoWon);
+                if (loopRef.current) clearInterval(loopRef.current);
+            };
+
+            const toggleFullscreen = () => {
+                if (!document.fullscreenElement) {
+                    document.documentElement.requestFullscreen().catch((e) => {
+                        console.log(e);
+                    });
+                    setIsFullscreen(true);
+                } else {
+                    if (document.exitFullscreen) {
+                        document.exitFullscreen();
+                        setIsFullscreen(false);
+                    }
+                }
+            };
+
+            // --- RENDER ---
+
+            if (gameState === 'menu') {
+                return (
+                    <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4 font-sans overflow-y-auto">
+                        <div className="bg-white rounded-3xl shadow-2xl p-6 md:p-8 max-w-2xl w-full text-center border-4 border-slate-200 my-4">
+                            <div className="mb-6 flex justify-center">
+                                <div className="bg-blue-100 p-6 rounded-full animate-bounce-slow">
+                                    <Trophy className="w-16 h-16 md:w-20 md:h-20 text-blue-600" />
+                                </div>
+                            </div>
+                            <h1 className="text-4xl md:text-6xl font-extrabold text-slate-800 mb-4 tracking-tight">Dragkampen</h1>
+                            <p className="text-lg md:text-xl text-slate-500 mb-8">Utmana klassen eller datorn!</p>
+
+                            {/* AI Theme Generator Button */}
+                            <div className="mb-8">
+                                {teamNames.story ? (
+                                    <div className="bg-purple-50 border-2 border-purple-200 p-6 rounded-2xl text-left animate-in fade-in zoom-in duration-300 shadow-sm">
+                                        <div className="flex justify-between items-start mb-2">
+                                            <h3 className="text-purple-700 font-bold text-sm uppercase tracking-wide">Dagens Match</h3>
+                                            <button onClick={() => setTeamNames({p1: 'Lag Blå', p2: 'Lag Röd', story: ''})} className="text-sm font-semibold text-slate-400 hover:text-slate-600 px-3 py-1 bg-white rounded-lg border">Återställ</button>
+                                        </div>
+                                        <p className="font-black text-slate-800 text-2xl mb-2">{teamNames.p1} <span className="text-slate-400 font-normal text-lg">vs</span> {teamNames.p2}</p>
+                                        <p className="text-lg text-slate-600 italic">"{teamNames.story}"</p>
+                                    </div>
+                                ) : (
+                                    <button 
+                                        onClick={generateFunnyTeams}
+                                        disabled={isGeneratingTeams}
+                                        className="w-full py-5 bg-gradient-to-r from-purple-500 to-indigo-600 hover:from-purple-600 hover:to-indigo-700 text-white rounded-2xl font-bold flex items-center justify-center gap-3 shadow-lg hover:shadow-xl transition-all active:scale-98 text-lg md:text-xl"
+                                    >
+                                        {isGeneratingTeams ? <Loader2 className="animate-spin" size={28}/> : <Sparkles size={28} />} 
+                                        {isGeneratingTeams ? "Hittar på..." : "Slumpa Roliga Lag (AI)"}
+                                    </button>
+                                )}
+                            </div>
+
+                            <div className="bg-slate-50 p-6 rounded-2xl mb-8 border-2 border-slate-200">
+                                <label className="block text-sm font-bold text-slate-400 uppercase tracking-wider mb-4">Välj Motståndare</label>
+                                <div className="flex gap-6">
+                                    <button 
+                                        onClick={() => setGameMode('pvc')}
+                                        className={`flex-1 p-6 rounded-2xl border-4 flex flex-col items-center gap-3 transition-all ${gameMode === 'pvc' ? 'border-blue-500 bg-blue-50 text-blue-700 transform scale-105 shadow-lg' : 'border-slate-200 bg-white text-slate-400 hover:border-slate-300'}`}
+                                    >
+                                        <User size={32} className="md:w-10 md:h-10" />
+                                        <span className="font-bold text-lg md:text-xl">1 Spelare</span>
+                                    </button>
+                                    <button 
+                                        onClick={() => setGameMode('pvp')}
+                                        className={`flex-1 p-6 rounded-2xl border-4 flex flex-col items-center gap-3 transition-all ${gameMode === 'pvp' ? 'border-indigo-500 bg-indigo-50 text-indigo-700 transform scale-105 shadow-lg' : 'border-slate-200 bg-white text-slate-400 hover:border-slate-300'}`}
+                                    >
+                                        <Users size={32} className="md:w-10 md:h-10" />
+                                        <span className="font-bold text-lg md:text-xl">2 Spelare</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div className="space-y-6 mb-10 text-left">
+                                <div>
+                                    <label className="block text-sm font-bold text-slate-400 uppercase tracking-wider mb-2">Räknesätt</label>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        {['addition', 'subtraction', 'multiplication', 'division'].map(op => (
+                                            <button
+                                                key={op}
+                                                onClick={() => setSettings({ ...settings, operation: op })}
+                                                className={`p-4 rounded-xl text-md md:text-lg font-bold transition-colors ${
+                                                    settings.operation === op 
+                                                    ? 'bg-slate-800 text-white shadow-md' 
+                                                    : 'bg-white border-2 border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                }`}
+                                            >
+                                                {op === 'addition' && '+ Addition'}
+                                                {op === 'subtraction' && '- Subtraktion'}
+                                                {op === 'multiplication' && '× Multiplikation'}
+                                                {op === 'division' && '/ Division'}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-bold text-slate-400 uppercase tracking-wider mb-2">Svårighetsgrad</label>
+                                    <div className="flex gap-3">
+                                        {['easy', 'medium', 'hard'].map(diff => (
+                                            <button
+                                                key={diff}
+                                                onClick={() => setSettings({ ...settings, difficulty: diff })}
+                                                className={`flex-1 p-4 rounded-xl text-md md:text-lg font-bold capitalize transition-colors ${
+                                                    settings.difficulty === diff 
+                                                    ? 'bg-slate-800 text-white shadow-md' 
+                                                    : 'bg-white border-2 border-slate-200 text-slate-600 hover:bg-slate-50'
+                                                }`}
+                                            >
+                                                {diff === 'easy' && 'Lätt'}
+                                                {diff === 'medium' && 'Medel'}
+                                                {diff === 'hard' && 'Svår'}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+
+                            <button 
+                                onClick={startGame}
+                                className="w-full bg-green-500 hover:bg-green-600 text-white text-2xl md:text-3xl font-black py-6 rounded-3xl shadow-[0_6px_0_0_rgb(21,128,61)] active:shadow-none active:translate-y-[6px] transform transition flex items-center justify-center gap-4"
+                            >
+                                <Play fill="currentColor" size={32} /> STARTA MATCHEN
+                            </button>
+                        </div>
+                    </div>
+                );
+            }
+
+            if (gameState === 'gameover') {
+                let winTitle = '';
+                let winColor = '';
+                
+                const winnerName = winner === 'p1' ? teamNames.p1 : teamNames.p2;
+
+                if (gameMode === 'pvc') {
+                    winTitle = winner === 'p1' ? 'DU VANN!' : 'DATORN VANN!';
+                    winColor = winner === 'p1' ? 'text-yellow-600' : 'text-red-600';
+                } else {
+                    winTitle = `${winnerName} VANN!`;
+                    winColor = winner === 'p1' ? 'text-blue-600' : 'text-red-600';
+                }
+
+                return (
+                    <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4 overflow-y-auto">
+                        <div className="bg-white rounded-3xl shadow-2xl p-8 max-w-2xl w-full text-center border-8 border-slate-200 my-4">
+                            <div className="mb-6 flex justify-center">
+                                <div className={`p-8 rounded-full ${winner === 'p1' ? 'bg-blue-100' : 'bg-red-100'}`}>
+                                    <Trophy className={`w-24 h-24 ${winner === 'p1' ? 'text-blue-600' : 'text-red-600'}`} />
+                                </div>
+                            </div>
+                            
+                            <h2 className={`text-4xl md:text-6xl font-black mb-4 uppercase ${winColor}`}>
+                                {winTitle}
+                            </h2>
+                            <p className="text-slate-500 mb-8 text-2xl">
+                                Bra kämpat!
+                            </p>
+
+                            {/* AI Analys Sektion */}
+                            <div className="mb-8">
+                                {!aiAnalysis ? (
+                                    <button 
+                                        onClick={() => generatePostGameAnalysis(winner)}
+                                        disabled={isLoadingAi}
+                                        className="w-full py-5 bg-purple-100 hover:bg-purple-200 text-purple-700 rounded-2xl font-bold flex items-center justify-center gap-3 transition-all text-xl border-2 border-purple-200"
+                                    >
+                                        {isLoadingAi ? <Loader2 className="animate-spin" size={28}/> : <Sparkles size={28} />}
+                                        {isLoadingAi ? "AI-Coachen tänker..." : "Fråga AI-Coachen"}
+                                    </button>
+                                ) : (
+                                    <div className="bg-purple-50 border-2 border-purple-200 rounded-2xl p-6 text-left animate-in fade-in zoom-in duration-300">
+                                        <div className="flex items-center gap-2 mb-3 text-purple-700 font-bold uppercase text-sm tracking-wider">
+                                            <ScrollText size={18} /> Matchreferat
+                                        </div>
+                                        <p className="text-lg md:text-xl text-slate-800 mb-6 italic leading-relaxed">"{aiAnalysis.referat}"</p>
+                                        
+                                        <div className="flex items-center gap-2 mb-3 text-indigo-700 font-bold uppercase text-sm tracking-wider">
+                                            <Sparkles size={18} /> Tips från Coachen
+                                        </div>
+                                        <p className="text-lg md:text-xl text-slate-800 font-medium leading-relaxed">{aiAnalysis.tips}</p>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="flex gap-6">
+                                <button 
+                                    onClick={() => setGameState('menu')}
+                                    className="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-700 py-5 rounded-2xl font-bold flex items-center justify-center gap-3 text-xl"
+                                >
+                                    <Home size={28} /> Meny
+                                </button>
+                                <button 
+                                    onClick={startGame}
+                                    className="flex-1 bg-slate-800 hover:bg-slate-900 text-white py-5 rounded-2xl font-bold flex items-center justify-center gap-3 shadow-lg text-xl"
+                                >
+                                    <RotateCcw size={28} /> Igen
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            // GAME PLAY SCREEN
+            return (
+                <div className={`h-screen bg-slate-50 flex flex-col p-2 md:p-4 font-sans select-none overflow-hidden ${isFullscreen ? 'bg-slate-100' : ''}`}>
+                    
+                    {/* Header */}
+                    <div className="w-full flex justify-between items-start mb-2 px-2 flex-shrink-0">
+                        <button onClick={() => setGameState('menu')} className="p-3 bg-white rounded-2xl shadow-md border-2 border-slate-200 text-slate-500 hover:text-slate-800 hover:scale-105 transition-transform">
+                            <Settings size={24} />
+                        </button>
+                        
+                        <div className="flex flex-col items-center">
+                            <h2 className="font-bold text-slate-400 uppercase tracking-widest text-sm md:text-lg">Dragkampen</h2>
+                            {teamNames.story && (
+                                <div className="hidden md:block bg-purple-100 text-purple-700 px-4 py-1 rounded-full text-sm font-bold mt-1 max-w-lg truncate shadow-sm">
+                                    {teamNames.story}
+                                </div>
+                            )}
+                        </div>
+
+                        <button onClick={toggleFullscreen} className="p-3 bg-white rounded-2xl shadow-md border-2 border-slate-200 text-slate-500 hover:text-slate-800 hover:scale-105 transition-transform hidden md:flex">
+                            {isFullscreen ? <Minimize size={24} /> : <Maximize size={24} />}
+                        </button>
+                        <div className="w-12 md:hidden"></div> 
+                    </div>
+
+                    {/* Dragkamp Repet */}
+                    <div className="w-full max-w-7xl mx-auto mb-2 px-2 flex-shrink-0">
+                        <Rope position={position} teamNames={teamNames} />
+                    </div>
+
+                    {/* Spelplan */}
+                    <div className="flex-grow flex gap-4 md:gap-8 w-full max-w-[1800px] mx-auto items-stretch pb-2 min-h-0">
+                        
+                        {/* SPELARE 1 */}
+                        <div className={`flex-1 flex flex-col ${gameMode === 'pvc' ? 'max-w-7xl mx-auto w-full' : ''}`}>
+                            {gameMode === 'pvp' && (
+                                <div className="text-center text-blue-600 font-black mb-2 uppercase tracking-widest text-lg md:text-2xl truncate px-2">{teamNames.p1}</div>
+                            )}
+                            <PlayerPanel 
+                                playerKey="p1"
+                                question={questions.p1}
+                                input={inputs.p1}
+                                message={messages.p1}
+                                onKeyPress={handleKeyPress}
+                                colorClass="text-blue-600"
+                                bgClass="bg-blue-600"
+                                borderColorClass="border-blue-200"
+                                teamName={teamNames.p1}
+                                layout={gameMode === 'pvc' ? 'horizontal' : 'vertical'}
+                            />
+                        </div>
+
+                        {/* SPELARE 2 */}
+                        {gameMode === 'pvp' && (
+                            <div className="flex-1 flex flex-col">
+                                <div className="text-center text-red-600 font-black mb-2 uppercase tracking-widest text-lg md:text-2xl truncate px-2">{teamNames.p2}</div>
+                                <PlayerPanel 
+                                    playerKey="p2"
+                                    question={questions.p2}
+                                    input={inputs.p2}
+                                    message={messages.p2}
+                                    onKeyPress={handleKeyPress}
+                                    colorClass="text-red-600"
+                                    bgClass="bg-red-600"
+                                    borderColorClass="border-red-200"
+                                    teamName={teamNames.p2}
+                                    layout="vertical"
+                                />
+                            </div>
+                        )}
+
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<MathTugOfWar />);
+    </script>
+</body>
+</html>
